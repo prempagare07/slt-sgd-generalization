@@ -61,7 +61,7 @@ def run_config(cfg, seeds=5, stability=True):
         if stability:
             # Replace one training example with a fresh one; same sampling order.
             rng = np.random.default_rng(20_000 + seed)
-            dists, ldiffs = [], []
+            dists, ldiffs, certs = [], [], []
             for _ in range(N_PERTURB):
                 j = rng.integers(n)
                 k = rng.integers(len(ypool))
@@ -71,7 +71,19 @@ def run_config(cfg, seeds=5, stability=True):
                 dists.append(float(np.linalg.norm(w - wp)))
                 z1, z2 = yte * (Xte @ w), yte * (Xte @ wp)
                 ldiffs.append(float(np.max(np.abs(sgd.smoothed_hinge(z1, H) - sgd.smoothed_hinge(z2, H)))))
+                if cfg["delay"] == 0:   # Theorem 3 covers ordinary (undelayed) projected SGD
+                    certs.append(sgd.stability_certificate(
+                        Xtr, ytr, Xp, yp, order, j, lr=cfg["lr"], schedule=cfg["schedule"], B=cfg["B"], h=H))
             row.update(emp_param_stab=float(np.mean(dists)), emp_loss_stab=float(np.mean(ldiffs)))
+            if certs:
+                row.update(
+                    cert_bound=float(np.mean([c["cert"] for c in certs])),
+                    cert_noproj=float(np.mean([c["cert_noproj"] for c in certs])),
+                    cert_dist=float(np.mean([c["dist"] for c in certs])),
+                    cert_holds=bool(all(c["dist"] <= c["cert"] * (1 + 1e-9) + 1e-12 for c in certs)),
+                    contract_frac=float(np.mean([c["contract_frac"] for c in certs])),
+                    hits=float(np.mean([c["hits"] for c in certs])),
+                )
         row["runtime_s"] = time.time() - t0
         rows.append(row)
     return rows

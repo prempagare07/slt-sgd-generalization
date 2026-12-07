@@ -76,3 +76,44 @@ def evaluate(w, X, y, h):
     loss = float(np.mean(smoothed_hinge(z, h)))
     err = float(np.mean(z <= 0))
     return loss, err
+
+
+def stability_certificate(X, y, Xp, yp, order, j, *, lr, schedule, B, h, L=1.0):
+    """Run projected SGD on S = (X, y) and on S' = (Xp, yp), which differ only in example j,
+    in lockstep with the same index order, and compute the contraction certificate of
+    Theorem 3 in the report:
+
+        C_{t+1} = kappa_t * (C_t + 2 * alpha_t * L * 1[i_t = j]),   C_1 = 0,
+        kappa_t = B / sqrt(||u_t|| * ||u'_t||)  if both pre-projection points are outside the ball,
+                  1                              otherwise.
+
+    The theorem gives ||w_T - w'_T|| <= C_T on every run, and |E[gap]| <= L * E[C_T].
+    Without the kappa factors, C_T = 2 L sum_t alpha_t 1[i_t = j], whose expectation is
+    Hardt et al.'s bound (2 L / n) sum_t alpha_t. Only for delay = 0.
+    """
+    d = X.shape[1]
+    w, wp = np.zeros(d), np.zeros(d)
+    cert = cert_noproj = 0.0
+    hits = contracted = 0
+    for t, i in enumerate(order, start=1):
+        a = step_size(t, schedule, lr)
+        u = w
+        g = smoothed_hinge_dz(y[i] * X[i].dot(w), h)
+        if g != 0.0:
+            u = w - (a * g * y[i]) * X[i]
+        up = wp
+        gp = smoothed_hinge_dz(yp[i] * Xp[i].dot(wp), h)
+        if gp != 0.0:
+            up = wp - (a * gp * yp[i]) * Xp[i]
+        nu, nup = np.sqrt(u.dot(u)), np.sqrt(up.dot(up))
+        w = u * (B / nu) if nu > B else u
+        wp = up * (B / nup) if nup > B else up
+        kappa = B / np.sqrt(nu * nup) if (nu > B and nup > B) else 1.0
+        hit = 2.0 * a * L if i == j else 0.0
+        hits += int(i == j)
+        contracted += int(kappa < 1.0)
+        cert = kappa * (cert + hit)
+        cert_noproj += hit
+    return dict(cert=float(cert), cert_noproj=float(cert_noproj), dist=float(np.linalg.norm(w - wp)),
+                hits=hits, contract_frac=contracted / len(order))
+
