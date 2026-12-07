@@ -8,7 +8,7 @@
 #SBATCH -p htc
 #SBATCH -q public
 #SBATCH -c 16
-#SBATCH --mem=16G
+#SBATCH --mem=32G
 #SBATCH -t 0-02:00:00
 #SBATCH -o logs/%x_%j.out
 #SBATCH -e logs/%x_%j.err
