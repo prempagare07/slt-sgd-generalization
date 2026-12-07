@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "If you use this code, its results or Theorem 3 (the contraction-aware stability bound), please cite it as below."
+type: software
+title: "Do Generalization Bounds Track the Generalization Gap of SGD-Trained Linear Classifiers?"
+abstract: >-
+  Rademacher-complexity and algorithmic-stability bounds compared on linear classifiers trained
+  with projected SGD on MNIST (3 vs 5) and UCI Adult, including a contraction-aware refinement
+  of the SGD stability bound of Hardt et al. (Theorem 3) and experiments run on ASU's Sol supercomputer.
+authors:
+  - family-names: Pagare
+    given-names: Prem Mahendra
+    affiliation: Arizona State University
+repository-code: "https://github.com/prempagare07/slt-sgd-generalization"
+license: MIT
+version: "1.0.0"
+date-released: "2026-12-07"
+keywords:
+  - statistical learning theory
+  - generalization bounds
+  - algorithmic stability
+  - Rademacher complexity
+  - stochastic gradient descent

@@ -108,3 +108,20 @@ No third-party learning code is used: SGD, the loss, projection, delays and all 
 
 The code in this repository is released under the MIT License (see `LICENSE`).
 The datasets are not included in the repository and remain under their original terms.
+
+## Citation
+
+If you use this code, its results or Theorem 3 (the contraction-aware stability bound), please cite:
+
+```bibtex
+@software{pagare2026sltsgd,
+  author  = {Pagare, Prem Mahendra},
+  title   = {Do Generalization Bounds Track the Generalization Gap of {SGD}-Trained Linear Classifiers?},
+  year    = {2026},
+  version = {1.0.0},
+  url     = {https://github.com/prempagare07/slt-sgd-generalization},
+  license = {MIT}
+}
+```
+
+GitHub also shows a "Cite this repository" button generated from `CITATION.cff`.
