@@ -78,7 +78,7 @@ def evaluate(w, X, y, h):
     return loss, err
 
 
-def stability_certificate(X, y, Xp, yp, order, j, *, lr, schedule, B, h, L=1.0):
+def stability_certificate(X, y, Xp, yp, order, j, *, lr, schedule, B, h, L=1.0, return_weights=False):
     """Run projected SGD on S = (X, y) and on S' = (Xp, yp), which differ only in example j,
     in lockstep with the same index order, and compute the contraction certificate of
     Theorem 3 in the report:
@@ -94,7 +94,7 @@ def stability_certificate(X, y, Xp, yp, order, j, *, lr, schedule, B, h, L=1.0):
     d = X.shape[1]
     w, wp = np.zeros(d), np.zeros(d)
     cert = cert_noproj = 0.0
-    hits = contracted = 0
+    hits = contracted = last_hit = 0
     for t, i in enumerate(order, start=1):
         a = step_size(t, schedule, lr)
         u = w
@@ -110,10 +110,15 @@ def stability_certificate(X, y, Xp, yp, order, j, *, lr, schedule, B, h, L=1.0):
         wp = up * (B / nup) if nup > B else up
         kappa = B / np.sqrt(nu * nup) if (nu > B and nup > B) else 1.0
         hit = 2.0 * a * L if i == j else 0.0
-        hits += int(i == j)
+        if i == j:
+            hits += 1
+            last_hit = t
         contracted += int(kappa < 1.0)
         cert = kappa * (cert + hit)
         cert_noproj += hit
-    return dict(cert=float(cert), cert_noproj=float(cert_noproj), dist=float(np.linalg.norm(w - wp)),
-                hits=hits, contract_frac=contracted / len(order))
+    out = dict(cert=float(cert), cert_noproj=float(cert_noproj), dist=float(np.linalg.norm(w - wp)),
+               hits=hits, contract_frac=contracted / len(order), last_hit_frac=last_hit / len(order))
+    if return_weights:
+        out.update(w=w, wp=wp)
+    return out
 

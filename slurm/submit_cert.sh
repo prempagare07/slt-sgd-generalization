@@ -1,6 +1,8 @@
 #!/bin/bash
-# Run on the Sol LOGIN node from the repo root:  bash slurm/submit_cert.sh
-# Submits only the certificate run (the environment and data already exist from the first run).
+# Run on the Sol LOGIN node from the repo root:  bash slurm/submit_cert.sh [job file]
+# Submits one job (default: the certificate run); the environment and data already exist.
+#   bash slurm/submit_cert.sh                           -> slurm/run_cert.sbatch
+#   bash slurm/submit_cert.sh slurm/run_expect.sbatch   -> many replace-one runs (Theorem 3)
 set -e
 cd "$(dirname "$0")/.."
 mkdir -p logs results/raw_v2
@@ -18,6 +20,7 @@ if [ -z "$QOS" ]; then
 fi
 [ -z "$QOS" ] && { echo "No usable QoS found; rerun as QOS=<qos> ACCOUNT=<account> bash slurm/submit_cert.sh"; exit 1; }
 ACCT_OPT=${ACCOUNT:+-A $ACCOUNT}
-JOB=$(sbatch --parsable -q "$QOS" -p htc $ACCT_OPT slurm/run_cert.sbatch)
+JOBFILE=${1:-slurm/run_cert.sbatch}
+JOB=$(sbatch --parsable -q "$QOS" -p htc $ACCT_OPT "$JOBFILE")
 echo "using QoS=$QOS account=${ACCOUNT:-default}; submitted job $JOB"
-echo "check progress:  squeue -u \$USER     log:  logs/slt-cert_$JOB.out"
+echo "check progress:  squeue -u \$USER     logs:  ls -t logs/ | head -2"
