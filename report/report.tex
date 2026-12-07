@@ -276,7 +276,10 @@ are tested in Section~\ref{sec:results}.
 
 \subsection{A contraction-aware stability bound (derived in this project)}\label{sec:thm3}
 The proof of Theorem~\ref{thm:stab} uses only that $\Proj$ is non-expansive. The projection onto a
-ball does more: it strictly shrinks distances between points outside the ball.
+ball does more: it strictly shrinks distances between points outside the ball. Lemma~\ref{lem:proj} is a
+special case of a known result: the projection onto a strongly convex set of radius $R$ is Lipschitz
+with constant $R/(R+r)<1$ on points at distance at least $r$ from the set \citep{balashov2018lipschitz}.
+We include the short proof for the ball.
 
 \begin{lemma}[Projection contracts outside the ball]\label{lem:proj}
 For any $\mathbf u,\mathbf v\in\R^d$, $\|\Proj(\mathbf u)-\Proj(\mathbf v)\|_2\le\|\mathbf u-\mathbf v\|_2$.
@@ -330,10 +333,15 @@ which we already do to measure stability (Section~\ref{sec:measured}). We estima
 averaging over replace-one runs: 10 per configuration in the main sweep and 1{,}000 per configuration
 in a second run on 14 configurations (Section~\ref{sec:projection}), so the value we report is a Monte
 Carlo estimate of a data-dependent bound, not a guarantee computed before training.
-Lemma~\ref{lem:proj} is elementary, and data-dependent and on-average stability analyses of SGD
-exist \citep{kuzborskij2018data,lei2020fine}; what this project adds is the use of the projection's
-strict contraction in the stability recursion. We did not do a complete literature search, so we
-present Theorem~\ref{thm:cert} as a refinement derived for this study, not as a claim of priority.
+Related ideas appear in several places: contractive gradient steps give stability that does not grow
+with $T$ for strongly convex losses \citep{hardt2016train}; contractive iterations make early examples
+matter less in privacy amplification by iteration \citep{feldman2018privacy}; data-dependent bounds can
+avoid growth in $T$ for linear models with small regularization \citep{zhang2022stability} and depend on
+the data more generally \citep{kuzborskij2018data,lei2020fine}; and in online learning the curvature of
+the constraint set acts like curvature of the loss \citep{huang2017following}. In a limited literature
+search we did not find the projection's contraction used in the SGD stability recursion as in
+Theorem~\ref{thm:cert}, but the step combines known results, so we present Theorem~\ref{thm:cert} as a
+refinement derived for this study, not as a claim of priority.
 
 \subsection{Measured stability}\label{sec:measured}
 To see how tight Theorem~\ref{thm:stab} is, we measure stability directly. For each seed we
@@ -459,7 +467,7 @@ still 3--7 times the actual test error.
 
 \begin{figure}[tbp]
 \centering
-\fig{../figures/gap_vs_n_grid_ep5_B5.pdf}{0.86\textwidth}
+\fig{../figures/gap_vs_n_grid_ep5_B5.pdf}{0.82\textwidth}
 \caption{Measured gap and the two bounds as the training set grows ($E=5$, $B=5$). Top row: constant
 step $\alpha_t=0.1$. Bottom row: decaying step $\alpha_t=0.5/\sqrt t$. On MNIST the gap is
 indistinguishable from zero for $n\ge4000$, so those points are missing on the log scale.}
@@ -478,7 +486,7 @@ it falls from 0.28 to 0.050, following $4\alpha_0\sqrt{E/n}$.
 
 \begin{figure}[tbp]
 \centering
-\fig{../figures/gap_vs_epochs_n2000_B5.pdf}{0.86\textwidth}
+\fig{../figures/gap_vs_epochs_n2000_B5.pdf}{0.82\textwidth}
 \caption{Effect of training time ($n=2000$, $B=5$). Solid: constant step; dashed: decaying step.
 The Rademacher term does not depend on the number of epochs.}
 \label{fig:epochs}
@@ -497,7 +505,7 @@ projection keeps two trajectories from drifting apart, and the worst-case analys
 
 \begin{figure}[tbp]
 \centering
-\fig{../figures/gap_vs_B_n2000_ep5.pdf}{0.86\textwidth}
+\fig{../figures/gap_vs_B_n2000_ep5.pdf}{0.82\textwidth}
 \caption{Effect of the radius $B$ of the hypothesis class ($n=2000$, $E=5$, constant step).}
 \label{fig:B}
 \end{figure}
@@ -593,10 +601,8 @@ noise of the five train/test splits (about 0.005 per split). Because every confi
 seed uses the same test set, this noise is shared across configurations, which explains why the Adult
 gap stays near 0.01 at large $n$ even at $B=1$, where the replace-one estimate is 0.0005--0.0006.
 
-\paragraph{Measured stability predicts the gap.} Even with only 10 runs per configuration, measured
-stability is by far the best predictor of the gap across the main sweep ($\rho=0.89$ and $0.75$ in
-Table~\ref{tab:overview}). It costs only one extra training run,
-which makes it a useful practical diagnostic.
+\paragraph{Measured stability predicts the gap.} Even with 10 runs per configuration, it is the best
+predictor of the gap in the main sweep ($\rho=0.89$ and $0.75$, Table~\ref{tab:overview}).
 
 \subsection{Delayed gradients (Q4)}
 
@@ -621,7 +627,7 @@ $\tau$ & gap & test error & $\|\w-\w'\|$ & gap & test error & $\|\w-\w'\|$\\
 
 \begin{figure}[tbp]
 \centering
-\fig{../figures/delay_extension.pdf}{0.86\textwidth}
+\fig{../figures/delay_extension.pdf}{0.82\textwidth}
 \caption{Measured gap, measured parameter stability and test error as the gradient delay grows.}
 \label{fig:delay}
 \end{figure}
@@ -673,9 +679,6 @@ magnitude; 1{,}000 runs were needed. The test$-$train gap is also noisy at this 
 replace-one identity gave a far more precise estimate of the expected gap.
 \item \textbf{Measuring stability directly works best.} Replacing one example and re-running SGD
 predicted the gap better than either bound, at the cost of a single extra run.
-\item \textbf{Details of the theorem matter.} The course form of the Rademacher bound assumes a loss in
-$[0,1]$; for our loss, the formally valid bound is about 1.5 times larger. Using a smooth loss was
-necessary for the stability theorem, and unit-norm features made every constant explicit.
 \item \textbf{A small gap is not a good model.} With a large delay, the gap shrank while the test error
 quadrupled.
 \end{itemize}
@@ -705,12 +708,17 @@ BSD-style licenses and the data sets are publicly available for research, so I h
 to use them; their source code is not included in the submission.
 
 \bibliographystyle{plainnat}
-\begin{thebibliography}{99}\small\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\begin{thebibliography}{99}\footnotesize\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
 
 \bibitem[Bartlett and Mendelson(2002)]{bartlett2002rademacher}
 P.~L. Bartlett and S.~Mendelson.
 \newblock Rademacher and {G}aussian complexities: Risk bounds and structural results.
 \newblock \emph{Journal of Machine Learning Research}, 3:463--482, 2002.
+
+\bibitem[Balashov(2018)]{balashov2018lipschitz}
+M.~V. Balashov.
+\newblock The {L}ipschitz property of the metric projection in the {H}ilbert space.
+\newblock \emph{Fundamentalnaya i Prikladnaya Matematika}, 22(1):13--29, 2018.
 
 \bibitem[Bousquet and Elisseeff(2002)]{bousquet2002stability}
 O.~Bousquet and A.~Elisseeff.
@@ -722,6 +730,11 @@ X.~Deng, T.~Sun, S.~Li, D.~Li, and X.~Lu.
 \newblock Stability and generalization of asynchronous {SGD}: Sharper bounds beyond {L}ipschitz and smoothness.
 \newblock In \emph{Advances in Neural Information Processing Systems (NeurIPS)}, 2024.
 
+\bibitem[Feldman et~al.(2018)]{feldman2018privacy}
+V.~Feldman, I.~Mironov, K.~Talwar, and A.~Thakurta.
+\newblock Privacy amplification by iteration.
+\newblock In \emph{IEEE 59th Annual Symposium on Foundations of Computer Science (FOCS)}, pages 521--532, 2018.
+
 \bibitem[Hardt et~al.(2016)]{hardt2016train}
 M.~Hardt, B.~Recht, and Y.~Singer.
 \newblock Train faster, generalize better: Stability of stochastic gradient descent.
@@ -731,6 +744,11 @@ M.~Hardt, B.~Recht, and Y.~Singer.
 C.~R. Harris et~al.
 \newblock Array programming with {NumPy}.
 \newblock \emph{Nature}, 585:357--362, 2020.
+
+\bibitem[Huang et~al.(2017)]{huang2017following}
+R.~Huang, T.~Lattimore, A.~Gy{\"o}rgy, and C.~Szepesv{\'a}ri.
+\newblock Following the leader and fast rates in online linear prediction: Curved constraint sets and other regularities.
+\newblock \emph{Journal of Machine Learning Research}, 18(145):1--31, 2017.
 
 \bibitem[Jiang et~al.(2020)]{jiang2020fantastic}
 Y.~Jiang, B.~Neyshabur, H.~Mobahi, D.~Krishnan, and S.~Bengio.
@@ -801,6 +819,11 @@ Y.~Xie and Y.~Lei.
 C.~Zhang, S.~Bengio, M.~Hardt, B.~Recht, and O.~Vinyals.
 \newblock Understanding deep learning requires rethinking generalization.
 \newblock In \emph{International Conference on Learning Representations (ICLR)}, 2017.
+
+\bibitem[Zhang et~al.(2022)]{zhang2022stability}
+Y.~Zhang, W.~Zhang, S.~Bald, V.~Pingali, C.~Chen, and M.~Goswami.
+\newblock Stability of {SGD}: Tightness analysis and improved bounds.
+\newblock In \emph{Proceedings of the 38th Conference on Uncertainty in Artificial Intelligence (UAI)}, PMLR 180:2364--2373, 2022.
 
 \end{thebibliography}
 \end{document}
