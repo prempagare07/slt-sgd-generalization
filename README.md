@@ -41,45 +41,44 @@ slt/sgd.py            smoothed hinge loss, projected SGD with optional delay
 slt/bounds.py         Rademacher (closed form + Monte Carlo) and stability bounds
 slt/experiment.py     the grid (224 configurations) and the per-configuration runner
 scripts/download_data.py   one-time data download (needs internet)
-scripts/run_experiment.py  run one task (--task-id), all tasks (--all), or count (--count)
+scripts/run_experiment.py  run all tasks in parallel (--all --workers N), one task (--task-id), or count (--count)
 scripts/aggregate.py       results/raw/*.csv -> results/all_runs.csv, results/summary.csv
 scripts/make_plots.py      results/summary.csv -> figures/*.png, *.pdf
-slurm/setup_env.sh    one-time Sol setup (environment + data)
-slurm/sweep.sbatch    job array, one configuration per task (224 tasks)
-slurm/run_all.sbatch  fallback: everything in one job
+slurm/submit.sh          run on the login node: submits the two jobs below
+slurm/setup_env.sbatch   job 1, lightwork partition: Python environment + datasets
+slurm/run_all.sbatch     job 2, htc partition, 16 cores: all 224 configurations, aggregation, figures
 ```
 
 ## Running on Sol
 
+The login node is only used to clone, submit and push. Everything else runs on compute
+nodes: the environment is built on the `lightwork` partition (as Research Computing asks),
+and the experiments run as one 16-core job on `htc`. Two jobs in total, so this also fits
+the class-account limit of 2 running / 10 queued jobs.
+
 ```bash
-# 0. On ASU VPN
+# On ASU VPN
 ssh <asurite>@sol.asu.edu
-git clone git@github.com:prempagare07/slt-sgd-generalization.git
+git clone https://github.com/prempagare07/slt-sgd-generalization.git
 cd slt-sgd-generalization
 
-# 1. One-time setup on a compute node (environment + data)
-interactive -p htc -c 4 -t 30
-bash slurm/setup_env.sh          # if the data download fails: exit, then run it on the login node
-exit
+bash slurm/submit.sh     # submits slt-setup, then slt-run (starts when setup succeeds)
+squeue -u $USER          # watch the two jobs
+tail -f logs/slt-run_*.out
 
-# 2. Submit the sweep (from the repo root, on the login node)
-sbatch slurm/sweep.sbatch        # or: sbatch slurm/run_all.sbatch
-squeue -u $USER                  # watch progress
-ls results/raw | wc -l           # should reach 224
-
-# 3. Aggregate, plot, push
-module load mamba/latest && source activate slt
-python scripts/aggregate.py
-python scripts/make_plots.py
+# When slt-run has finished: results/summary.csv and figures/ exist. Push them.
 git add results figures && git commit -m "Add sweep results" && git push
 ```
+
+If you have both a class and a research account, add `-A <account>` to the two `sbatch`
+lines in `slurm/submit.sh`.
 
 ## Running locally
 
 ```bash
 pip install -r requirements.txt
 python scripts/download_data.py
-python scripts/run_experiment.py --all     # about 15-30 minutes on a laptop
+python scripts/run_experiment.py --all --workers 4   # about 10-20 minutes on a laptop
 python scripts/aggregate.py && python scripts/make_plots.py
 ```
 
