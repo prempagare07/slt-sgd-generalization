@@ -16,10 +16,13 @@
 set -e
 cd "$SLURM_SUBMIT_DIR"
 module load mamba/latest
-if ! mamba env list | grep -qE "^slt[[:space:]]"; then
+# Reuse the environment if it already works; build it only if it is missing or broken.
+if source activate slt 2>/dev/null && python -c "import numpy, scipy, sklearn, pandas, matplotlib" 2>/dev/null; then
+  echo "environment slt already exists, reusing it"
+else
   mamba create -y -n slt -c conda-forge python=3.12 numpy scipy scikit-learn pandas matplotlib
+  source activate slt
 fi
-source activate slt
 python -c "import numpy, sklearn, pandas, matplotlib; print('environment ok:', numpy.__version__, sklearn.__version__)"
 
 if [ -f data/mnist35.npz ] && [ -f data/adult.npz ]; then
