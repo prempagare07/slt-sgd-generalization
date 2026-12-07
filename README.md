@@ -86,6 +86,7 @@ Quick test without downloading anything: `python scripts/run_experiment.py --tas
 
 ## Third-party code and data
 
-Libraries: NumPy, SciPy, scikit-learn (data loading and preprocessing only), pandas, Matplotlib.
-Datasets: MNIST and UCI Adult, downloaded from OpenML through `sklearn.datasets.fetch_openml`.
+Libraries: NumPy, SciPy, scikit-learn (preprocessing only), pandas, Matplotlib.
+Datasets: MNIST from the Keras mirror (`mnist.npz`) and UCI Adult from the UCI repository
+(`adult.data`, `adult.test`); OpenML is used as a fallback for both.
 No third-party learning code is used: SGD, the loss, projection, delays and all bounds are implemented in `slt/`.
