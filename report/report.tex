@@ -1,0 +1,806 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{graphicx,booktabs,enumitem,xcolor}
+\usepackage[hidelinks]{hyperref}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage{tcolorbox}
+\tcbuselibrary{breakable}
+% let figures sit near their text instead of collecting at the end
+\renewcommand{\topfraction}{0.9}\renewcommand{\bottomfraction}{0.6}
+\renewcommand{\textfraction}{0.08}\renewcommand{\floatpagefraction}{0.75}
+\setcounter{topnumber}{3}\setcounter{totalnumber}{4}
+
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\x}{\mathbf{x}}
+\newcommand{\w}{\mathbf{w}}
+\newcommand{\Rn}{\widehat{R}_n}
+\newcommand{\Rad}{\mathfrak{R}}
+\newcommand{\F}{\mathcal{F}}
+\newcommand{\X}{\mathcal{X}}
+\newcommand{\Y}{\mathcal{Y}}
+\newcommand{\Proj}{\Pi_B}
+\newcommand{\tbd}[1]{\textcolor{red}{[#1]}}
+\newcommand{\fig}[2]{\IfFileExists{#1}{\includegraphics[width=#2]{#1}}{\fbox{\parbox{#2}{\centering\vspace{1.2cm}\tbd{figure: \detokenize{#1}}\vspace{1.2cm}}}}}
+\newtheorem{theorem}{Theorem}
+\newtheorem{lemma}{Lemma}
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}
+\setlength{\parskip}{4pt}
+
+\title{Do Generalization Bounds Track the Generalization Gap of\\ SGD-Trained Linear Classifiers?\\[4pt]
+\large An Empirical Study of Rademacher-Complexity and Algorithmic-Stability Bounds}
+\author{Prem Mahendra Pagare\\ \small CSE 598: Statistical Learning Theory, Fall 2026 \quad (individual project)\\ \small \texttt{ppagare1@asu.edu}}
+\date{December 7, 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Statistical learning theory gives two explanations for why a trained classifier generalizes:
+uniform-convergence bounds based on the Rademacher complexity hold for every function in a class,
+while algorithmic-stability bounds hold for the output of a specific algorithm. We compare both on
+the same problem: linear classifiers trained by projected stochastic gradient descent (SGD) on a
+smoothed hinge loss, on MNIST (digit 3 vs.\ 5) and UCI Adult. Over 224 configurations of sample size,
+number of epochs, step size, norm radius and gradient delay, we compare the measured gap between test
+and training loss with the Rademacher bound derived in class, the SGD stability bound of Hardt et al.,
+and stability measured directly by replacing one training example. Both bounds always hold, but the
+median bound is 15--47 times the gap. The Rademacher bound tracks the gap as $n$ and $B$ change but
+cannot see training; the stability bound sees training but overstates its effect (it grows 20-fold
+from 1 to 20 epochs while the gap at most doubles). Our main observation is that projection makes SGD far
+more stable than the stability bound predicts, because projection onto a ball strictly contracts the
+distance between iterates outside it. Building this into the proof gives a contraction-aware
+refinement of Hardt et al.'s bound (Theorem~3). On 14{,}000 additional runs on Sol, it bounds the
+expected generalization gap within 2.5--4.6 times its estimated value when the constraint is active
+($B=1$), where Hardt et al.'s bound is 42--1{,}910 times larger, and it coincides with that bound
+when the constraint is inactive. These runs also show that the influence of one training example is
+heavy-tailed: with an active constraint it is usually erased, and it survives only when the example
+is used near the end of training. Gradient delays of up to 16 steps have no effect, while a delay of 64 breaks training on MNIST.
+\end{abstract}
+
+%=====================================================================
+\section{Introduction}
+
+A learning algorithm is trained on a finite sample, yet we care about its error on new data.
+The difference between the two, the \emph{generalization gap}, is the central object of
+statistical learning theory. Two families of results bound it.
+
+The first family is \emph{uniform convergence}. If the hypothesis class $\F$ is not too rich,
+the empirical risk of \emph{every} $f\in\F$ is close to its true risk. The Rademacher complexity
+$\Rad(\F)$ measures this richness, and McDiarmid's inequality together with symmetrization gives
+the bound $R(f)\le \Rn(f)+2M\Rad(\F)+\sqrt{\log(1/\delta)/(2n)}$ for an $M$-Lipschitz loss
+\citep{bartlett2002rademacher,ledoux1991probability,mcdiarmid1989method}. For norm-bounded linear
+and kernel classes, $\Rad(\F)$ has a simple closed-form bound, which is how the course justifies
+the objective of the soft-margin SVM.
+
+The second family is \emph{algorithmic stability} \citep{bousquet2002stability}. Instead of
+controlling every function in the class, it asks how much the output of a specific algorithm
+changes when one training example is replaced. If the change is small, the algorithm cannot
+memorize individual examples, and its expected generalization gap is small. Hardt, Recht and
+Singer \citep{hardt2016train} showed that SGD on convex, Lipschitz, smooth losses is uniformly
+stable, with a bound that grows with the sum of the step sizes. This ties generalization directly
+to optimization choices: train faster (fewer, smaller steps), generalize better. Recent work extends
+the analysis to asynchronous SGD, where gradients are computed on stale parameters
+\citep{deng2024stability,xie2026sharper}.
+
+Which explanation is closer to what happens in practice is not obvious. Uniform bounds ignore the
+algorithm and can be loose; Zhang et al.\ \citep{zhang2017understanding} showed that, for deep
+networks, class-based bounds cannot explain generalization, and Nagarajan and Kolter
+\citep{nagarajan2019uniform} argued that uniform convergence may fail even in principle.
+Large-scale comparisons of generalization measures \citep{jiang2020fantastic} found that many
+proposed measures do not even predict the \emph{direction} of changes in the gap. These studies
+focus on deep networks. For convex linear models, where both bounds apply exactly and every
+constant can be computed, a direct comparison is still informative and easy to interpret.
+
+\begin{figure}[!t]
+\begin{tcolorbox}[colback=black!3,colframe=black!55,colbacktitle=black!12,coltitle=black,
+  boxrule=0.6pt,arc=2pt,left=6pt,right=6pt,top=3pt,bottom=3pt,title=\textbf{Key findings}]
+\begin{enumerate}[label=\textbf{\arabic*.},leftmargin=1.5em,itemsep=2pt,topsep=1pt]
+\item \textbf{Both bounds are valid but loose (Q1).} They hold in all 216 main-study configurations,
+but the median bound is 15--47 times the measured gap.
+\item \textbf{Each bound misses something (Q2).} The Rademacher term ignores training (it is the same
+for 1 and 20 epochs); the stability bound overreacts to it (20-fold growth from 1 to 20 epochs while
+the gap at most doubles).
+\item \textbf{Projection stabilizes SGD, and a new bound captures it (Q3).} Projection strictly
+contracts distances outside the ball (Lemma~\ref{lem:proj}). Using this in the stability proof gives
+Theorem~\ref{thm:cert}, which at $B=1$ bounds the expected gap within 2.5--4.6 times its estimated
+value, where Hardt et al.'s bound is 42--1{,}910 times larger (Table~\ref{tab:cert}).
+\item \textbf{Small delays are harmless (Q4).} Delays of up to 16 steps change nothing; at 64, the MNIST
+test error rises from 7\% to 29\% while the gap \emph{shrinks}.
+\end{enumerate}
+\end{tcolorbox}
+\end{figure}
+
+\paragraph{This project.} We study the simplest setting in which both bounds hold with explicit
+constants: linear classifiers $f(\x)=\w^\top\x$ with $\|\w\|_2\le B$, trained by projected SGD on a
+smoothed hinge loss, on two real datasets. We ask:
+\begin{enumerate}[label=\textbf{Q\arabic*.},leftmargin=2.5em,itemsep=1pt]
+\item How far is each bound from the measured gap between test and training loss?
+\item Does each bound follow the measured gap as the sample size $n$, the number of epochs, the
+step size and the radius $B$ change?
+\item How does the stability bound compare with stability measured directly, by replacing one
+training example?
+\item How does gradient delay, a simple model of asynchronous SGD, affect stability and the gap?
+\end{enumerate}
+
+\paragraph{Contributions.}
+(i) An implementation of projected SGD with optional gradient delay, the course's Rademacher bound
+(in the form stated in class and a version corrected for the range of the loss), a Monte Carlo
+estimate of the empirical Rademacher complexity, the SGD stability bound, and a replace-one
+measurement of stability.
+(ii) A sweep of 224 configurations with 5 random seeds each on MNIST and UCI Adult, run on ASU's
+Sol supercomputer.
+(iii) An analysis of when each bound is informative, including closed-form predictions of how the
+stability bound scales, which the experiments confirm.
+(iv) A contraction-aware refinement of Hardt et al.'s stability bound (Theorem~\ref{thm:cert}), with a
+proof, checked on 16{,}160 coupled runs, and the observation that with an active constraint the
+influence of one training example on SGD is heavy-tailed.
+
+
+
+%=====================================================================
+\section{Problem Description}
+
+\paragraph{Setting.} The training data $S=\{(\x_i,y_i)\}_{i=1}^n$ are i.i.d.\ samples from an
+unknown distribution $P$ on $\X\times\Y$, with $\X\subseteq\R^d$ and $\Y=\{1,-1\}$. For a loss
+$\ell$, the risk and empirical risk of a prediction function $f$ are
+\[
+R(f)=\E_{(\x,y)\sim P}\big[\ell(f(\x),y)\big],\qquad
+\Rn(f)=\frac1n\sum_{i=1}^n\ell(f(\x_i),y_i),
+\]
+and the generalization gap is $R(f)-\Rn(f)$. We estimate $R(f)$ by the average loss on a held-out
+test set of 4{,}000 examples, so the \emph{measured gap} is (test loss) $-$ (training loss). We
+also report the 0--1 error.
+
+\paragraph{Hypothesis class and algorithm.} We use the norm-bounded linear class
+\[
+\F_B=\{f_\w(\x)=\w^\top\x \;:\; \|\w\|_2\le B\},
+\]
+where every input is scaled to $\|\x\|_2=1$ and a constant feature plays the role of the bias. The
+model is trained by projected SGD,
+\begin{equation}\label{eq:sgd}
+\w_{t+1}=\Proj\big(\w_t-\alpha_t\nabla_\w\ell(\w_t^\top\x_{i_t},y_{i_t})\big),\qquad
+\Proj(\w)=\w\cdot\min\{1,B/\|\w\|_2\},
+\end{equation}
+for $T=E\cdot n$ steps ($E$ epochs), with $i_t$ drawn uniformly from $\{1,\dots,n\}$ and $\w_1=\mathbf 0$.
+The projection keeps every iterate in $\F_B$, so the Rademacher bound for $\F_B$ applies to the
+trained model.
+
+\paragraph{The two bounds being tested.} For the output $\w_T$ we compute
+(a) the Rademacher term $2M\Rad(\F_B)+\sqrt{\log(1/\delta)/(2n)}$, which by Theorem~\ref{thm:rad}
+bounds the gap with probability at least $1-\delta$; and
+(b) the stability bound $\epsilon_{\mathrm{stab}}$ of Theorem~\ref{thm:stab}, which bounds the
+\emph{expected} gap. Section~\ref{sec:method} derives both for our loss.
+
+%=====================================================================
+\section{Methodology}\label{sec:method}
+
+\subsection{Loss function}
+Let $z=y\,\w^\top\x$ be the margin. We use the smoothed hinge loss \citep{rennie2005loss} with
+width $h\in(0,1]$:
+\[
+\ell(z)=\begin{cases}
+0, & z\ge 1,\\
+\dfrac{(1-z)^2}{2h}, & 1-h<z<1,\\[4pt]
+1-z-\dfrac h2, & z\le 1-h.
+\end{cases}
+\]
+It agrees with the hinge loss $\max\{1-z,0\}$ up to $h/2$, and replaces the kink at $z=1$ by a
+quadratic piece. We use $h=0.5$.
+
+\begin{lemma}\label{lem:loss}
+$\ell$ is convex, $|\ell'(z)|\le1$ and $0\le\ell''(z)\le 1/h$. Consequently, if $\|\x\|_2=1$:
+(i) $|\ell(y f(\x))-\ell(y f(\x'))|\le|f(\x)-f(\x')|$ for all $\x,\x'$, so $\ell$ is $M$-Lipschitz
+with $M=1$ in the sense of Theorem~\ref{thm:rad};
+(ii) as a function of $\w$, $\ell(y\w^\top\x)$ is convex, $1$-Lipschitz and $(1/h)$-smooth;
+(iii) on $\F_B$, $0\le\ell\le 1+B$.
+\end{lemma}
+\begin{proof}
+The derivative is $\ell'(z)=0$ for $z\ge1$, $-(1-z)/h\in(-1,0)$ for $1-h<z<1$, and $-1$ for
+$z\le1-h$. It is continuous and non-decreasing, so $\ell$ is convex with $|\ell'|\le1$, and
+$\ell''\in\{0,1/h\}$ where it exists. (i) follows from the mean value theorem and $|y|=1$.
+(ii) $\nabla_\w\ell=\ell'(z)\,y\,\x$ has norm at most $\|\x\|_2=1$, and the Hessian is
+$\ell''(z)\,\x\x^\top\preceq\frac1h\x\x^\top$, whose largest eigenvalue is at most $1/h$.
+(iii) $|\w^\top\x|\le\|\w\|_2\|\x\|_2\le B$, so $z\ge-B$ and $\ell(z)\le1+B$.
+\end{proof}
+
+\subsection{Rademacher-complexity bound}
+\begin{theorem}[Risk bound by Rademacher complexity, as stated in class]\label{thm:rad}
+If $\ell(f(\x),y)$ is $M$-Lipschitz in $f(\x)$, then with probability at least $1-\delta$, for
+every $f\in\F$,
+\[
+R(f)\le\Rn(f)+2M\Rad(\F)+\sqrt{\frac{\log(1/\delta)}{2n}},\qquad
+\Rad(\F)=\E_{\{\x_i\}_{i=1}^n,\{\sigma_i\}_{i=1}^n}\Big[\sup_{f\in\F}\frac1n\sum_{i=1}^n\sigma_if(\x_i)\Big].
+\]
+\end{theorem}
+For the linear class, the course's bound for kernel classes with the linear kernel
+$K(\x,\x')=\x^\top\x'$ gives
+\begin{equation}\label{eq:radlin}
+\Rad(\F_B)\le\frac Bn\sqrt{\sum_{i=1}^n\|\x_i\|_2^2}=\frac{B}{\sqrt n},
+\end{equation}
+where the equality uses $\|\x_i\|_2=1$. With $M=1$ from Lemma~\ref{lem:loss}, the \emph{course
+form} of the bound on the gap is
+\[
+\Delta_{\mathrm{Rad}}^{\mathrm{course}}=\frac{2B}{\sqrt n}+\sqrt{\frac{\log(1/\delta)}{2n}}.
+\]
+
+\paragraph{Correction for the range of the loss.} The confidence term in Theorem~\ref{thm:rad}
+comes from McDiarmid's inequality applied to $\sup_{f\in\F}(R(f)-\Rn(f))$, whose bounded-difference
+constants are $c_i=1/n$ when $\ell\in[0,1]$. Our loss lies in $[0,1+B]$ (Lemma~\ref{lem:loss}(iii)),
+so $c_i=(1+B)/n$ and the confidence term becomes $(1+B)\sqrt{\log(1/\delta)/(2n)}$. We report both
+\[
+\Delta_{\mathrm{Rad}}^{\mathrm{corr}}=\frac{2B}{\sqrt n}+(1+B)\sqrt{\frac{\log(1/\delta)}{2n}},
+\]
+with $\delta=0.05$. The range-corrected version is the one that is formally valid for our loss.
+
+\paragraph{Empirical Rademacher complexity.} For a fixed sample, by the Cauchy--Schwarz
+inequality (with equality at $\w\propto\sum_i\sigma_i\x_i$),
+\[
+\sup_{\|\w\|_2\le B}\frac1n\sum_{i=1}^n\sigma_i\w^\top\x_i=\frac Bn\Big\|\sum_{i=1}^n\sigma_i\x_i\Big\|_2 .
+\]
+We estimate its expectation over $\sigma$ with 200 Monte Carlo draws. Jensen's inequality,
+$\E\|\sum_i\sigma_i\x_i\|_2\le(\E\|\sum_i\sigma_i\x_i\|_2^2)^{1/2}=(\sum_i\|\x_i\|_2^2)^{1/2}$,
+recovers \eqref{eq:radlin}, so this measures how loose the closed form is.
+
+\subsection{Algorithmic-stability bound}
+\begin{definition}[Uniform stability \citep{bousquet2002stability,hardt2016train}]
+A randomized algorithm $A$ is $\epsilon$-uniformly stable if, for all data sets $S,S'$ that differ
+in one example, $\sup_{(\x,y)}\E_A\big[\ell(A(S);(\x,y))-\ell(A(S');(\x,y))\big]\le\epsilon$.
+If $A$ is $\epsilon$-uniformly stable, then $|\E_{S,A}[R(A(S))-\Rn(A(S))]|\le\epsilon$.
+\end{definition}
+
+\begin{theorem}[Hardt, Recht and Singer \citep{hardt2016train}, Theorem 3.8]\label{thm:stab}
+Suppose $\ell(\cdot;(\x,y))$ is convex, $L$-Lipschitz and $\beta$-smooth in $\w$ for every
+$(\x,y)$. Then SGD run for $T$ steps with step sizes $\alpha_t\le2/\beta$ is uniformly stable with
+\[
+\epsilon_{\mathrm{stab}}\le\frac{2L^2}{n}\sum_{t=1}^{T}\alpha_t .
+\]
+\end{theorem}
+The proof tracks the distance between the two SGD trajectories run on $S$ and $S'$ with the same
+sampling order: a step on a shared example is non-expansive when $\alpha_t\le2/\beta$, and a step on
+the differing example adds at most $2\alpha_tL$. The projection $\Proj$ onto a convex set is also
+non-expansive, so the result holds for projected SGD~\eqref{eq:sgd} as well.
+
+By Lemma~\ref{lem:loss}, $L=1$ and $\beta=1/h=2$, so the condition is $\alpha_t\le1$. We use two
+schedules: a constant step $\alpha_t=0.1$, and a decaying step $\alpha_t=0.5/\sqrt t$. With
+$T=En$, Theorem~\ref{thm:stab} gives closed-form predictions:
+\begin{align*}
+\text{constant } \alpha:&\quad \epsilon_{\mathrm{stab}}\le\frac{2}{n}\cdot\alpha En=2\alpha E,
+&&\text{independent of } n;\\
+\alpha_t=\alpha_0/\sqrt t:&\quad \epsilon_{\mathrm{stab}}\le\frac2n\sum_{t=1}^{En}\frac{\alpha_0}{\sqrt t}\le4\alpha_0\sqrt{\frac En},
+&&\text{decreasing like } 1/\sqrt n.
+\end{align*}
+Neither bound depends on $B$, while the Rademacher term grows linearly in $B$. These predictions
+are tested in Section~\ref{sec:results}.
+
+\subsection{A contraction-aware stability bound (derived in this project)}\label{sec:thm3}
+The proof of Theorem~\ref{thm:stab} uses only that $\Proj$ is non-expansive. The projection onto a
+ball does more: it strictly shrinks distances between points outside the ball.
+
+\begin{lemma}[Projection contracts outside the ball]\label{lem:proj}
+For any $\mathbf u,\mathbf v\in\R^d$, $\|\Proj(\mathbf u)-\Proj(\mathbf v)\|_2\le\|\mathbf u-\mathbf v\|_2$.
+If in addition $\|\mathbf u\|_2>B$ and $\|\mathbf v\|_2>B$, then
+\[
+\|\Proj(\mathbf u)-\Proj(\mathbf v)\|_2\le\kappa(\mathbf u,\mathbf v)\,\|\mathbf u-\mathbf v\|_2,
+\qquad \kappa(\mathbf u,\mathbf v)=\frac{B}{\sqrt{\|\mathbf u\|_2\|\mathbf v\|_2}}<1 .
+\]
+\end{lemma}
+\begin{proof}
+The first claim is non-expansiveness of the projection onto a convex set. For the second, let
+$a=\|\mathbf u\|_2$, $b=\|\mathbf v\|_2$ and expand
+$\|\mathbf u-\mathbf v\|_2^2=a^2+b^2-2\mathbf u^\top\mathbf v=(a-b)^2+ab\,\|\mathbf u/a-\mathbf v/b\|_2^2$.
+Hence $\|\mathbf u/a-\mathbf v/b\|_2\le\|\mathbf u-\mathbf v\|_2/\sqrt{ab}$. Since
+$\Proj(\mathbf u)=B\mathbf u/a$ and $\Proj(\mathbf v)=B\mathbf v/b$, multiplying by $B$ gives the
+claim.
+\end{proof}
+
+\begin{theorem}[Contraction-aware stability of projected SGD]\label{thm:cert}
+Let $\ell$ be convex, $L$-Lipschitz and $\beta$-smooth in $\w$, and run projected SGD with
+$\alpha_t\le2/\beta$ and indices $i_1,\dots,i_T$ drawn uniformly with replacement. Let $S$ and
+$S^{(i)}$ differ only in example $i$, run both on the same indices, and let $\mathbf u_t,\mathbf u_t'$
+be the two iterates just before the projection at step $t$. Set
+$\kappa_t=\kappa(\mathbf u_t,\mathbf u_t')$ if both lie outside the ball and $\kappa_t=1$ otherwise.
+Then:
+\begin{enumerate}[label=(\alph*),leftmargin=2em,itemsep=1pt,topsep=2pt]
+\item on every run, $\|\w_{T+1}-\w_{T+1}'\|_2\le C_T:=2L\sum_{t=1}^{T}\alpha_t\,\mathbf 1[i_t=i]\prod_{s=t}^{T}\kappa_s$;
+\item $\big|\E_{S,A}[R(A(S))-\Rn(A(S))]\big|\le L\,\E[C_T]\le\frac{2L^2}{n}\sum_{t=1}^T\alpha_t$, where the
+expectation is over $S$, the replaced index $i$ (uniform), the replacement example and the indices.
+\end{enumerate}
+\end{theorem}
+\begin{proof}
+(a) Let $\delta_t=\|\w_t-\w_t'\|_2$. If $i_t\ne i$, both runs take a gradient step on the same convex,
+$\beta$-smooth function, which is non-expansive for $\alpha_t\le2/\beta$
+(\citep{hardt2016train}, Lemma~3.7), so $\|\mathbf u_t-\mathbf u_t'\|_2\le\delta_t$. If $i_t=i$, the two
+gradients have norm at most $L$, so $\|\mathbf u_t-\mathbf u_t'\|_2\le\delta_t+2\alpha_tL$. By
+Lemma~\ref{lem:proj}, $\delta_{t+1}\le\kappa_t\,(\delta_t+2\alpha_tL\,\mathbf 1[i_t=i])$, and unrolling
+from $\delta_1=0$ gives (a). (b) By the on-average stability identity
+\citep{bousquet2002stability,shalev2010learnability},
+$\E[R(A(S))-\Rn(A(S))]=\E[\ell(A(S^{(i)});z_i)-\ell(A(S);z_i)]$; the two runs may share their indices
+because each term depends only on its own run. As $\ell$ is $L$-Lipschitz in $\w$, the right side is at
+most $L\,\E\|\w_{T+1}-\w_{T+1}'\|_2\le L\,\E[C_T]$ by (a). Finally $\kappa_s\le1$ and
+$\Pr(i_t=i)=1/n$ give $\E[C_T]\le\frac{2L}{n}\sum_t\alpha_t$.
+\end{proof}
+
+The factor $\prod_{s\ge t}\kappa_s$ is the part of the perturbation made at step $t$ that survives
+to the end. If the constraint is never active, every $\kappa_s=1$ and Theorem~\ref{thm:cert} reduces
+to Hardt et al.'s bound; otherwise it is smaller. Unlike Theorem~\ref{thm:stab}, it depends on the
+data and the trajectory, so it is computed after training by running the two coupled trajectories,
+which we already do to measure stability (Section~\ref{sec:measured}). We estimate $\E[C_T]$ by
+averaging over replace-one runs: 10 per configuration in the main sweep and 1{,}000 per configuration
+in a second run on 14 configurations (Section~\ref{sec:projection}), so the value we report is a Monte
+Carlo estimate of a data-dependent bound, not a guarantee computed before training.
+Lemma~\ref{lem:proj} is elementary, and data-dependent and on-average stability analyses of SGD
+exist \citep{kuzborskij2018data,lei2020fine}; what this project adds is the use of the projection's
+strict contraction in the stability recursion. We did not do a complete literature search, so we
+present Theorem~\ref{thm:cert} as a refinement derived for this study, not as a claim of priority.
+
+\subsection{Measured stability}\label{sec:measured}
+To see how tight Theorem~\ref{thm:stab} is, we measure stability directly. For each seed we
+replace one randomly chosen training example by a fresh example from the unused part of the data
+set, re-run SGD with the same sampling order, and record $\|\w_T-\w_T'\|_2$ and
+$\max_{(\x,y)\in\text{test}}|\ell(\w_T;(\x,y))-\ell(\w_T';(\x,y))|$. Since the loss is 1-Lipschitz
+in $\w$, the second quantity is at most the first. We average over two replacements per seed. In the
+same coupled runs (without delays) we compute $C_T$ of Theorem~\ref{thm:cert} and check
+$\|\w_{T+1}-\w_{T+1}'\|_2\le C_T$ on every run. The identity used in the proof of
+Theorem~\ref{thm:cert}(b) also gives a second estimate of the expected gap: the average of
+$\ell(\w_{T+1}';z_i)-\ell(\w_{T+1};z_i)$ on the replaced example $z_i$, which is unbiased and much less
+noisy than the difference between test and training loss.
+
+\subsection{Delayed gradients (asynchronous SGD)}
+In asynchronous SGD a worker computes its gradient on parameters that are $\tau$ steps old
+\citep{recht2011hogwild,deng2024stability,xie2026sharper}. We simulate this on one machine with
+\[
+\w_{t+1}=\Proj\big(\w_t-\alpha_t\nabla_\w\ell(\w_{t-\tau}^\top\x_{i_t},y_{i_t})\big),\qquad
+\tau\in\{0,1,4,16,64\},
+\]
+with $n=2000$, 5 epochs, $\alpha_t=0.1$ and $B=5$, and measure the gap, the test error and the
+measured stability.
+
+\subsection{Data and protocol}
+\begin{itemize}[leftmargin=1.5em,itemsep=1pt]
+\item \textbf{MNIST, digit 3 vs.\ 5} \citep{lecun1998gradient}: pixel values scaled to $[0,1]$; label $+1$
+for digit 3 and $-1$ for digit 5. This gives 13{,}454 examples (7{,}141 threes and 6{,}313 fives)
+with $d=785$ features (784 pixels and the constant feature).
+\item \textbf{UCI Adult} \citep{kohavi1996scaling}: predict whether income exceeds \$50K; numeric
+features standardized, categorical features one-hot encoded (missing values as their own
+category); label $+1$ for $>$\$50K. Using both the training and test files gives 48{,}842 examples,
+of which 11{,}687 (23.9\%) are positive, with $d=109$ features after encoding.
+\item Every example gets a constant feature 1 and is then scaled to unit Euclidean norm.
+\item For each seed, a random test set of 4{,}000 examples is held out and the training set of size
+$n$ is drawn from the rest. Results are averaged over 5 seeds.
+\end{itemize}
+
+\begin{table}[h]
+\centering
+\caption{Experimental grid: 216 configurations in the main study and 8 in the delay study,
+5 seeds each.}\label{tab:grid}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Factor & Values\\
+\midrule
+Data set & MNIST 3 vs.\ 5, UCI Adult\\
+Training size $n$ & 250, 500, 1000, 2000, 4000, 8000\\
+Epochs $E$ & 1, 5, 20\\
+Step size & constant $\alpha_t=0.1$; decaying $\alpha_t=0.5/\sqrt t$\\
+Radius $B$ & 1, 5, 25\\
+Delay $\tau$ (delay study) & 0, 1, 4, 16, 64 \quad ($n=2000$, $E=5$, $\alpha_t=0.1$, $B=5$)\\
+Fixed & smoothed hinge with $h=0.5$; $\delta=0.05$; 4{,}000 test examples\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Implementation and compute.} Everything is implemented in Python with NumPy
+\citep{harris2020numpy}: the loss, projected SGD with delays, both bounds, the Monte Carlo
+Rademacher estimate and the stability measurement. scikit-learn \citep{pedregosa2011scikit} is used
+only to preprocess the data. The sweep ran on ASU's Sol supercomputer as a single
+16-core job on Sol's public partition, after a separate job that built the software environment.
+All 1{,}120 training runs, including the replace-one runs, took 7.4 CPU-minutes in total.
+
+%=====================================================================
+\section{Results}\label{sec:results}
+
+All numbers are averages over 5 seeds. Error bars in the figures are one standard deviation across
+seeds. Because every input has unit norm, the closed-form Rademacher term depends only on $n$ and
+$B$, so it is the same on both data sets.
+
+\subsection{Overview: both bounds are valid but loose (Q1)}
+
+\begin{table}[h]
+\centering
+\caption{Summary over the 108 main-study configurations of each data set. Ratios are computed over
+configurations with a positive measured gap. $\rho$ is Spearman's rank correlation with the measured
+gap across configurations.}\label{tab:overview}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+& MNIST 3 vs.\ 5 & UCI Adult\\
+\midrule
+Test error (range) & 3.7\% -- 38.9\% & 15.4\% -- 24.4\%\\
+Measured gap: median (max) & 0.0040 (0.089) & 0.016 (0.086)\\
+Configurations with positive gap & 69 / 108 & 108 / 108\\
+Rademacher term (course form): median & 0.303 & 0.303\\
+Stability bound: median & 0.200 & 0.200\\
+\midrule
+Bound $\ge$ measured gap & 108 / 108 (both bounds) & 108 / 108 (both bounds)\\
+Rademacher term / gap: median [min, max] & 47 [14, 531] & 18 [3.1, 156]\\
+Range-corrected Rademacher / gap: median & 73 & 27\\
+Stability bound / gap: median [min, max] & 37 [6.5, 2790] & 15 [1.9, 576]\\
+\midrule
+$\rho$(gap, Rademacher term) & 0.73 & 0.62\\
+$\rho$(gap, stability bound) & 0.36 & 0.34\\
+$\rho$(gap, measured stability) & \textbf{0.89} & \textbf{0.75}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:overview} summarizes the main study. Both bounds are above the measured gap in every
+configuration, as the theory requires, but by a large factor: the median Rademacher term is 47 times
+the gap on MNIST and 18 times on Adult, and the median stability bound is 37 and 15 times the gap.
+The bounds are looser on MNIST because the classes are close to linearly separable there, so
+the trained models generalize almost perfectly; for $n\ge4000$ the measured gap on MNIST is within
+noise of zero (for example $-0.0018\pm0.0037$ at $n=8000$), which is why only 69 MNIST
+configurations have a positive gap. The range correction makes the Rademacher bound about 1.5 times
+larger (median ratio 73 and 27).
+
+The closed-form Rademacher bound~\eqref{eq:radlin} is nearly tight as a bound on the empirical
+Rademacher complexity: the Monte Carlo estimate is 0.94--0.98 of it in every configuration (mean
+0.965). The looseness of the Rademacher bound therefore does not come from Jensen's inequality, but
+from bounding the gap of the worst function in $\F_B$ rather than of the trained one.
+
+\paragraph{Guarantees on the test error.} Since $\ell(z)\ge(1-h/2)\,\mathbf{1}[z\le0]=0.75\,\mathbf{1}[z\le0]$,
+any bound on $R(f)$ divided by $0.75$ bounds the 0--1 error. With the course form of
+Theorem~\ref{thm:rad}, this gives a non-vacuous ($<1$) guarantee in 64 of 108 MNIST and 60 of 108
+Adult configurations. The best guarantees, at $n=8000$ with the decaying step and $B=5$, are 0.43 on
+MNIST (actual test error 5.9\%) and 0.53 on Adult (actual 15.8\%). With the range-corrected bound
+they are 0.52 and 0.62. The bounds are therefore meaningful at the larger sample sizes, but they are
+still 3--7 times the actual test error.
+
+\subsection{How the gap and the bounds change with the training setup (Q2)}
+
+\begin{figure}[tbp]
+\centering
+\fig{../figures/gap_vs_n_grid_ep5_B5.pdf}{0.86\textwidth}
+\caption{Measured gap and the two bounds as the training set grows ($E=5$, $B=5$). Top row: constant
+step $\alpha_t=0.1$. Bottom row: decaying step $\alpha_t=0.5/\sqrt t$. On MNIST the gap is
+indistinguishable from zero for $n\ge4000$, so those points are missing on the log scale.}
+\label{fig:n}
+\end{figure}
+
+\paragraph{Sample size.} Figure~\ref{fig:n} shows the main contrast between the two bounds. The
+measured gap shrinks as $n$ grows: with a constant step, from 0.044 to 0.010 on Adult and from 0.045
+to zero (within noise) on MNIST as $n$ goes from 250 to 8000 (the Adult value at large $n$ is close to the noise level of the
+train/test splits; see Section~\ref{sec:projection}). On Adult, the fitted log--log slope of
+the gap against $n$ is between $-0.26$ and $-0.55$ for $B\in\{5,25\}$, close to the $n^{-1/2}$ rate
+of the Rademacher term, which falls from 0.71 to 0.13. The stability bound behaves exactly as the
+closed-form analysis in Section~\ref{sec:method} predicts. With a constant step it is $2\alpha E=1.0$
+for every $n$, so it does not reflect the improvement from more data at all. With the decaying step
+it falls from 0.28 to 0.050, following $4\alpha_0\sqrt{E/n}$.
+
+\begin{figure}[tbp]
+\centering
+\fig{../figures/gap_vs_epochs_n2000_B5.pdf}{0.86\textwidth}
+\caption{Effect of training time ($n=2000$, $B=5$). Solid: constant step; dashed: decaying step.
+The Rademacher term does not depend on the number of epochs.}
+\label{fig:epochs}
+\end{figure}
+
+\paragraph{Training time.} Figure~\ref{fig:epochs} varies the number of epochs at $n=2000$. The
+Rademacher term is 0.251 for 1, 5 or 20 epochs: it depends only on the class, so it cannot see how
+long the model was trained. The stability bound does see training time, but it overreacts. With a
+constant step it grows from 0.2 to 1.0 to 4.0, a factor of 20, while the measured gap is almost
+unchanged on MNIST (0.0054, 0.0049, 0.0057) and about doubles on Adult (0.0074, 0.0162, 0.0162). With the decaying step it grows from
+0.044 to 0.199, while the gap grows from 0.0022 to 0.0047 on MNIST and from 0.0082 to 0.0126 on
+Adult. The direction is right, but the size of the increase is not: once the iterates reach the
+boundary of the ball $\|\w\|_2\le B$ (the trained norm is 4.76--5.0 for the constant step), the
+projection keeps two trajectories from drifting apart, and the worst-case analysis does not use this
+(Section~\ref{sec:projection}).
+
+\begin{figure}[tbp]
+\centering
+\fig{../figures/gap_vs_B_n2000_ep5.pdf}{0.86\textwidth}
+\caption{Effect of the radius $B$ of the hypothesis class ($n=2000$, $E=5$, constant step).}
+\label{fig:B}
+\end{figure}
+
+\paragraph{Radius of the class.} Figure~\ref{fig:B} varies $B$. The Rademacher term grows linearly,
+from 0.072 to 0.251 to 1.145. The measured gap also grows, but much more slowly (MNIST: 0.0020,
+0.0049, 0.0120; Adult: 0.0068, 0.0162, 0.0196), while the test error drops sharply because a larger
+ball allows a better fit (MNIST: 34.7\%, 7.1\%, 5.1\%; Adult: 23.9\%, 16.2\%, 15.8\%). This is the
+bias--complexity trade-off from the course: a small $B$ gives a small gap but underfits. The
+stability bound does not depend on $B$, which matches the analysis.
+
+One configuration shows the main limitation of class-based bounds especially clearly. On Adult with
+the decaying step, the trained weights have norm 3.42 for both $B=5$ and $B=25$, so the projection is
+never active and the two trained models are identical: same training loss (0.294), test loss (0.305)
+and gap (0.011). Yet the Rademacher term is 0.251 for one and 1.145 for the other, because it is a
+bound for the class we \emph{declared}, not for the model we \emph{trained}.
+
+\subsection{Stability bound vs.\ measured stability (Q3)}
+We first compare Theorem~\ref{thm:stab} with the measured change in test loss when one training
+example is replaced, averaged over the 10 replace-one runs of the main sweep. The bound is above the
+measured value in every configuration. The median ratio of bound to measured stability is 20 on MNIST
+and 22 on Adult: 55--65 for the constant step and about 10 for the decaying step, because the bound
+grows linearly in $\sum_t\alpha_t$ while the measured stability does not.
+
+\paragraph{Finding: projection stabilizes SGD far beyond the bound.}\label{sec:projection}
+Theorem~\ref{thm:stab} does not depend on $B$, but the measured stability does. To estimate it
+reliably, we ran 1{,}000 replace-one runs (5 seeds $\times$ 200) for 14 configurations on Sol
+(Table~\ref{tab:cert}). With the constant step at $n=2000$, $E=5$, Hardt et al.'s bound of 1.0 is
+459 (MNIST) and 943 (Adult) times the average distance $\E\|\w_{T+1}-\w_{T+1}'\|_2$ at $B=1$, but only
+12 and 14 times at $B=25$. The explanation is Lemma~\ref{lem:proj}: every step at which both
+trajectories leave the ball shrinks the distance between them, which the proof of
+Theorem~\ref{thm:stab} does not use. With $B=1$ and step 0.1, one gradient step can move the iterate by
+10\% of the radius, the iterates stay at or near the boundary (median final norm 0.99), and both runs
+are outside the ball in 64--68\% of the steps. With $B=25$ the constraint is inactive, so there is
+nothing to contract.
+
+\paragraph{Heavy tails: why ten runs are not enough.} With $B=1$ and the constant step, the effect of
+the replaced example is erased completely in most runs: the median distance is $10^{-16}$--$10^{-12}$,
+and only 6--29\% of runs end more than $10^{-6}$ apart. The top 5\% of runs carry 90--100\% of the
+average, and they are the runs in which the replaced example was last used in the final 3\% of
+training (median position 0.97 of the run, versus 0.24--0.83 for the other runs). With an active
+constraint, SGD forgets all but the most recent examples. For this reason the 10 replace-one runs of
+the main sweep underestimate the average at $B=1$: for the four such configurations we re-ran, they
+gave $10^{-16}$--$10^{-6}$, while the 1{,}000-run averages are 0.0008--0.0022. Ratios computed from the
+main sweep at $B=1$ (including the 11 configurations with measured stability below $10^{-5}$)
+therefore overstate the slack; the values in Table~\ref{tab:cert} should be used instead.
+
+\begin{table}[tbp]
+\centering\small\setlength{\tabcolsep}{4.5pt}
+\caption{Theorem~\ref{thm:cert} against Theorem~\ref{thm:stab} with 1{,}000 replace-one runs per
+configuration (Sol). ``Test$-$train'': measured gap (mean $\pm$ standard error over 5 splits).
+``Replace-one'': unbiased estimate of the expected gap from the identity in the proof of
+Theorem~\ref{thm:cert}(b) (standard error at most 0.0013). $\E\|\Delta\w\|$: average distance between
+the coupled runs. Theorem~\ref{thm:cert}(a) held on all 14{,}000 runs.}\label{tab:cert}
+\begin{tabular}{@{}llrrrrrrr@{}}
+\toprule
+Data & Step & $B$ & $(n,E)$ & Test$-$train & Replace-one & $\E\|\Delta\w\|$ & Thm.~\ref{thm:cert}: $\E[C_T]$ & Thm.~\ref{thm:stab}\\
+\midrule
+MNIST & const & 1 & (2000, 5) & $0.0020\pm0.0033$ & 0.0014 & 0.0022 & 0.0037 & 1.00\\
+MNIST & const & 5 & (2000, 5) & $0.0049\pm0.0026$ & 0.0072 & 0.0228 & 0.122 & 1.00\\
+MNIST & const & 25 & (2000, 5) & $0.0120\pm0.0032$ & 0.0162 & 0.0844 & 1.01 & 1.00\\
+MNIST & decay & 1 & (2000, 5) & $-0.0029\pm0.0011$ & 0.0023 & 0.0035 & 0.0060 & 0.099\\
+MNIST & decay & 5 & (2000, 5) & $0.0038\pm0.0024$ & 0.0067 & 0.0201 & 0.084 & 0.099\\
+MNIST & decay & 25 & (2000, 5) & $0.0036\pm0.0026$ & 0.0070 & 0.0237 & 0.101 & 0.099\\
+MNIST & const & 1 & (8000, 1) & $-0.0003\pm0.0008$ & 0.0007 & 0.0012 & 0.0023 & 0.200\\
+\midrule
+Adult & const & 1 & (2000, 5) & $0.0068\pm0.0050$ & 0.0005 & 0.0011 & 0.0024 & 1.00\\
+Adult & const & 5 & (2000, 5) & $0.0162\pm0.0057$ & 0.0108 & 0.0410 & 0.463 & 1.00\\
+Adult & const & 25 & (2000, 5) & $0.0196\pm0.0065$ & 0.0165 & 0.0731 & 1.01 & 1.00\\
+Adult & decay & 1 & (2000, 5) & $0.0075\pm0.0053$ & 0.0011 & 0.0019 & 0.0043 & 0.099\\
+Adult & decay & 5, 25 & (2000, 5) & $0.0111\pm0.0056$ & 0.0070 & 0.0197 & 0.101 & 0.099\\
+Adult & const & 1 & (8000, 1) & $0.0100\pm0.0022$ & 0.0006 & 0.0008 & 0.0016 & 0.200\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Theorem~\ref{thm:cert} on the data.} Part (a) held on every one of the 16{,}160 coupled runs
+(2{,}160 in the main sweep and 14{,}000 here). When the constraint is active ($B=1$), the estimate of
+$\E[C_T]$ is 2.5--4.6 times the replace-one estimate of the expected gap, while Hardt et al.'s bound
+is 42--1{,}910 times it. With $B=5$ and the constant step the constraint is active less often, and the
+improvement is smaller (Theorem~\ref{thm:cert} is 17 and 43 times the gap, Hardt et al.'s bound 138
+and 92 times). When the constraint is inactive ($B=25$, and the decaying step with $B\ge5$ on Adult),
+the two bounds coincide up to Monte Carlo error, as the theory predicts. Two caveats apply.
+$\E[C_T]$ is estimated from coupled runs after training, so it is an a-posteriori bound, while Hardt et
+al.'s bound is known in advance. And the replace-one estimate and $C_T$ come from the same runs, so
+their ratio measures the slack of the two steps in the proof (Lipschitz continuity and the
+contraction), not an independent test.
+
+\paragraph{The measured gap at $B=1$ is mostly split noise.} The test$-$train gap agrees with the
+replace-one estimate within 1.3 standard errors in 12 of the 14 configurations. The two exceptions
+have $B=1$, where the expected gap is below 0.003 and the test$-$train difference is dominated by the
+noise of the five train/test splits (about 0.005 per split). Because every configuration with the same
+seed uses the same test set, this noise is shared across configurations, which explains why the Adult
+gap stays near 0.01 at large $n$ even at $B=1$, where the replace-one estimate is 0.0005--0.0006.
+
+\paragraph{Measured stability predicts the gap.} Even with only 10 runs per configuration, measured
+stability is by far the best predictor of the gap across the main sweep ($\rho=0.89$ and $0.75$ in
+Table~\ref{tab:overview}). It costs only one extra training run,
+which makes it a useful practical diagnostic.
+
+\subsection{Delayed gradients (Q4)}
+
+\begin{table}[h]
+\centering
+\caption{Simulated asynchronous SGD with gradient delay $\tau$ ($n=2000$, $E=5$, $\alpha_t=0.1$,
+$B=5$). $\|\w-\w'\|$ is the measured parameter stability.}\label{tab:delay}
+\begin{tabular}{@{}rcccccc@{}}
+\toprule
+& \multicolumn{3}{c}{MNIST 3 vs.\ 5} & \multicolumn{3}{c}{UCI Adult}\\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+$\tau$ & gap & test error & $\|\w-\w'\|$ & gap & test error & $\|\w-\w'\|$\\
+\midrule
+0 & 0.0049 & 7.1\% & 0.021 & 0.0162 & 16.2\% & 0.040\\
+1 & 0.0049 & 7.1\% & 0.021 & 0.0163 & 16.3\% & 0.039\\
+4 & 0.0048 & 7.3\% & 0.021 & 0.0162 & 16.2\% & 0.038\\
+16 & 0.0044 & 7.8\% & 0.020 & 0.0163 & 16.3\% & 0.038\\
+64 & 0.0019 & 28.7\% & 0.152 & 0.0167 & 17.2\% & 0.036\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[tbp]
+\centering
+\fig{../figures/delay_extension.pdf}{0.86\textwidth}
+\caption{Measured gap, measured parameter stability and test error as the gradient delay grows.}
+\label{fig:delay}
+\end{figure}
+
+Table~\ref{tab:delay} and Figure~\ref{fig:delay} show that delays of up to 16 steps have no
+measurable effect: the gap and the test error stay within one standard deviation of the
+synchronous run. On Adult the measured parameter stability even improves slightly as the delay
+grows (0.040 to 0.036), in line with the observation of Deng et al.\ \citep{deng2024stability} that
+moderate delays can make ASGD more stable. A delay of 64 steps with the same constant step size
+breaks optimization on MNIST: the training loss rises from 0.21 to 0.44, the test error from 7.1\%
+to 28.7\%, and the trajectories become much less stable ($\|\w-\w'\|$ from 0.021 to 0.152). The
+measured gap \emph{falls} to 0.0019 only because training and test loss are both high. This is a
+reminder that a small gap does not mean a good model, and it agrees with the theory of Xie and Lei
+\citep{xie2026sharper}, whose guarantees require the step size to shrink as the delay grows.
+
+
+%=====================================================================
+\section{Conclusions and Future Work}
+
+\paragraph{Main contributions.} This project compared the two explanations of generalization taught
+in the course on the same models, where both apply with explicit constants. I implemented projected
+SGD with a smoothed hinge loss and gradient delays, derived the Rademacher bound for the norm-bounded
+linear class (including a correction for the range of the loss) and the stability bound for SGD
+with closed-form predictions for both step schedules, and evaluated both against the measured gap
+and directly measured stability in 224 configurations on MNIST and UCI Adult, run on Sol. Beyond the
+two course theorems, I showed that projection onto a ball strictly contracts distances
+(Lemma~\ref{lem:proj}), used this to prove a contraction-aware refinement of Hardt et al.'s bound
+(Theorem~\ref{thm:cert}), and checked it on 16{,}160 coupled runs: with an active constraint it bounds
+the expected gap within 2.5--4.6 times its estimated value, where Hardt et al.'s bound is 42--1{,}910
+times larger.
+
+\paragraph{Lessons learned.}
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+\item \textbf{Valid is not the same as informative.} Both bounds held in every configuration, but the
+median bound was 15--47 times the measured gap. Guarantees on the test error were non-vacuous only for
+the larger training sets, and still 3--7 times the actual error.
+\item \textbf{Class-based bounds cannot see the algorithm.} The Rademacher term follows the gap as
+$n$ and $B$ change, but it is the same for 1 and 20 epochs, and it differs for two identical trained
+models whose declared classes differ. The bound describes the hypothesis class, not the trained model.
+\item \textbf{Algorithm-based bounds see the algorithm but use the worst case.} The stability bound
+correctly reacts to the step size and training time, and its closed-form scaling ($2\alpha E$ for a
+constant step, $\propto\sqrt{E/n}$ for a decaying step) matched the experiments exactly. But its proof
+treats projection only as non-expansive and misses the contraction it provides, and it overstates the
+effect of longer training by an order of magnitude. Adding the contraction (Theorem~\ref{thm:cert})
+closes most of the gap when the constraint is active.
+\item \textbf{Averages can hide heavy tails.} With an active constraint, the effect of one example is
+usually erased and occasionally large, so 10 replace-one runs underestimated stability by orders of
+magnitude; 1{,}000 runs were needed. The test$-$train gap is also noisy at this scale, and the
+replace-one identity gave a far more precise estimate of the expected gap.
+\item \textbf{Measuring stability directly works best.} Replacing one example and re-running SGD
+predicted the gap better than either bound, at the cost of a single extra run.
+\item \textbf{Details of the theorem matter.} The course form of the Rademacher bound assumes a loss in
+$[0,1]$; for our loss, the formally valid bound is about 1.5 times larger. Using a smooth loss was
+necessary for the stability theorem, and unit-norm features made every constant explicit.
+\item \textbf{A small gap is not a good model.} With a large delay, the gap shrank while the test error
+quadrupled.
+\end{itemize}
+
+\paragraph{Future work.}
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+\item Turn Theorem~\ref{thm:cert} into a bound that is known before training, by bounding how often
+and how far the iterates leave the ball in terms of the step size, $B$ and the data.
+\item Add delay-adaptive step sizes, as analyzed by Xie and Lei \citep{xie2026sharper}, to test whether
+they remove the breakdown at large delays, and run real multi-worker asynchronous SGD on Sol,
+including workers with different data distributions.
+\item Compare margin-based and PAC-Bayes bounds on the same models, which can depend on the trained
+weights rather than the declared class.
+\item Extend the study to non-convex models such as small neural networks, where uniform bounds are
+known to become vacuous \citep{zhang2017understanding,nagarajan2019uniform}.
+\end{itemize}
+
+\section*{Code and Third-Party Software}
+The code is at \url{https://github.com/prempagare07/slt-sgd-generalization}. The directories
+\texttt{slt/}, \texttt{scripts/} and \texttt{slurm/} contain the loss, projected SGD with delays,
+the bounds (including the certificate of Theorem~\ref{thm:cert}), the stability measurement, the
+experiment grid, the 1{,}000-run study (\texttt{scripts/run\_expectation.py}), aggregation, plotting and
+the Sol job scripts, all written for this project. Third-party software is used only as libraries: NumPy,
+SciPy, pandas and Matplotlib, and scikit-learn for preprocessing the data sets. MNIST is downloaded
+from the Keras mirror and UCI Adult from the UCI Machine Learning Repository. These libraries are open source under
+BSD-style licenses and the data sets are publicly available for research, so I have full permission
+to use them; their source code is not included in the submission.
+
+\bibliographystyle{plainnat}
+\begin{thebibliography}{99}\small\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+
+\bibitem[Bartlett and Mendelson(2002)]{bartlett2002rademacher}
+P.~L. Bartlett and S.~Mendelson.
+\newblock Rademacher and {G}aussian complexities: Risk bounds and structural results.
+\newblock \emph{Journal of Machine Learning Research}, 3:463--482, 2002.
+
+\bibitem[Bousquet and Elisseeff(2002)]{bousquet2002stability}
+O.~Bousquet and A.~Elisseeff.
+\newblock Stability and generalization.
+\newblock \emph{Journal of Machine Learning Research}, 2:499--526, 2002.
+
+\bibitem[Deng et~al.(2024)]{deng2024stability}
+X.~Deng, T.~Sun, S.~Li, D.~Li, and X.~Lu.
+\newblock Stability and generalization of asynchronous {SGD}: Sharper bounds beyond {L}ipschitz and smoothness.
+\newblock In \emph{Advances in Neural Information Processing Systems (NeurIPS)}, 2024.
+
+\bibitem[Hardt et~al.(2016)]{hardt2016train}
+M.~Hardt, B.~Recht, and Y.~Singer.
+\newblock Train faster, generalize better: Stability of stochastic gradient descent.
+\newblock In \emph{Proceedings of the 33rd International Conference on Machine Learning (ICML)}, 2016.
+
+\bibitem[Harris et~al.(2020)]{harris2020numpy}
+C.~R. Harris et~al.
+\newblock Array programming with {NumPy}.
+\newblock \emph{Nature}, 585:357--362, 2020.
+
+\bibitem[Jiang et~al.(2020)]{jiang2020fantastic}
+Y.~Jiang, B.~Neyshabur, H.~Mobahi, D.~Krishnan, and S.~Bengio.
+\newblock Fantastic generalization measures and where to find them.
+\newblock In \emph{International Conference on Learning Representations (ICLR)}, 2020.
+
+\bibitem[Kohavi(1996)]{kohavi1996scaling}
+R.~Kohavi.
+\newblock Scaling up the accuracy of naive-{B}ayes classifiers: A decision-tree hybrid.
+\newblock In \emph{Proceedings of the 2nd International Conference on Knowledge Discovery and Data Mining (KDD)}, 1996.
+
+\bibitem[Kuzborskij and Lampert(2018)]{kuzborskij2018data}
+I.~Kuzborskij and C.~H. Lampert.
+\newblock Data-dependent stability of stochastic gradient descent.
+\newblock In \emph{Proceedings of the 35th International Conference on Machine Learning (ICML)}, 2018.
+
+\bibitem[Lei and Ying(2020)]{lei2020fine}
+Y.~Lei and Y.~Ying.
+\newblock Fine-grained analysis of stability and generalization for stochastic gradient descent.
+\newblock In \emph{Proceedings of the 37th International Conference on Machine Learning (ICML)}, 2020.
+
+\bibitem[LeCun et~al.(1998)]{lecun1998gradient}
+Y.~LeCun, L.~Bottou, Y.~Bengio, and P.~Haffner.
+\newblock Gradient-based learning applied to document recognition.
+\newblock \emph{Proceedings of the IEEE}, 86(11):2278--2324, 1998.
+
+\bibitem[Ledoux and Talagrand(1991)]{ledoux1991probability}
+M.~Ledoux and M.~Talagrand.
+\newblock \emph{Probability in Banach Spaces: Isoperimetry and Processes}.
+\newblock Springer, 1991.
+
+\bibitem[McDiarmid(1989)]{mcdiarmid1989method}
+C.~McDiarmid.
+\newblock On the method of bounded differences.
+\newblock In \emph{Surveys in Combinatorics}, pages 148--188. Cambridge University Press, 1989.
+
+\bibitem[Nagarajan and Kolter(2019)]{nagarajan2019uniform}
+V.~Nagarajan and J.~Z. Kolter.
+\newblock Uniform convergence may be unable to explain generalization in deep learning.
+\newblock In \emph{Advances in Neural Information Processing Systems (NeurIPS)}, 2019.
+
+\bibitem[Pedregosa et~al.(2011)]{pedregosa2011scikit}
+F.~Pedregosa et~al.
+\newblock Scikit-learn: Machine learning in {P}ython.
+\newblock \emph{Journal of Machine Learning Research}, 12:2825--2830, 2011.
+
+\bibitem[Recht et~al.(2011)]{recht2011hogwild}
+B.~Recht, C.~R\'e, S.~Wright, and F.~Niu.
+\newblock Hogwild!: A lock-free approach to parallelizing stochastic gradient descent.
+\newblock In \emph{Advances in Neural Information Processing Systems (NeurIPS)}, 2011.
+
+\bibitem[Rennie and Srebro(2005)]{rennie2005loss}
+J.~D.~M. Rennie and N.~Srebro.
+\newblock Loss functions for preference levels: Regression with discrete ordered labels.
+\newblock In \emph{Proceedings of the IJCAI Multidisciplinary Workshop on Advances in Preference Handling}, 2005.
+
+\bibitem[Shalev-Shwartz et~al.(2010)]{shalev2010learnability}
+S.~Shalev-Shwartz, O.~Shamir, N.~Srebro, and K.~Sridharan.
+\newblock Learnability, stability and uniform convergence.
+\newblock \emph{Journal of Machine Learning Research}, 11:2635--2670, 2010.
+
+\bibitem[Xie and Lei(2026)]{xie2026sharper}
+Y.~Xie and Y.~Lei.
+\newblock Sharper generalization guarantees for asynchronous {SGD}: Beyond {L}ipschitzness, smoothness and data homogeneity.
+\newblock In \emph{Proceedings of the 43rd International Conference on Machine Learning (ICML)}, 2026.
+
+\bibitem[Zhang et~al.(2017)]{zhang2017understanding}
+C.~Zhang, S.~Bengio, M.~Hardt, B.~Recht, and O.~Vinyals.
+\newblock Understanding deep learning requires rethinking generalization.
+\newblock In \emph{International Conference on Learning Representations (ICLR)}, 2017.
+
+\end{thebibliography}
+\end{document}

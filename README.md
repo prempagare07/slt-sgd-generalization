@@ -84,6 +84,19 @@ python scripts/aggregate.py && python scripts/make_plots.py
 
 Quick test without downloading anything: `python scripts/run_experiment.py --task-id 0 --dataset synthetic --out /tmp/test`.
 
+## Theorem 3 (contraction-aware stability) and the 1,000-run study
+
+`slt/sgd.py::stability_certificate` computes the bound of Theorem 3 in the report on a pair of coupled
+SGD runs. On Sol (login node, repo root):
+
+```bash
+bash slurm/submit_cert.sh                          # full grid with the certificate -> results/raw_v2
+bash slurm/submit_cert.sh slurm/run_expect.sbatch  # 1,000 replace-one runs for 14 configurations
+```
+
+The second job writes `results/expectation_pairs.csv` and `results/expectation_summary.csv`.
+The report is in `report/` (`report.tex`, compiled PDF).
+
 ## Third-party code and data
 
 Libraries: NumPy, SciPy, scikit-learn (preprocessing only), pandas, Matplotlib.
